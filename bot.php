@@ -1,354 +1,249 @@
 <?php
 ini_set('display_errors',1);
-$verify_token = "{your-any-random-word}"; // Verify token
-$token = "{your-page-access-token"; // Page token
-function my_log($text){
-  $myfile = file_put_contents('logs.txt', $text.PHP_EOL , FILE_APPEND | LOCK_EX);
-}
+require_once(dirname(__FILE__) . '/vendor/autoload.php');
+
+use BotMan\BotMan\BotMan;
+use BotMan\BotMan\BotManFactory;
+use BotMan\Drivers\Facebook\FacebookDriver;
+use BotMan\Drivers\Facebook\Extensions\ButtonTemplate;
+use BotMan\Drivers\Facebook\Extensions\ElementButton;
+use BotMan\Drivers\Facebook\Extensions\GenericTemplate;
+use BotMan\Drivers\Facebook\Extensions\ListTemplate;
+use BotMan\Drivers\Facebook\Extensions\Element;
+use BotMan\Drivers\Facebook\Extensions\ReceiptTemplate;
+use BotMan\Drivers\Facebook\Extensions\ReceiptElement;
+use BotMan\Drivers\Facebook\Extensions\Address;
+use BotMan\Drivers\Facebook\Extensions\Summary;
+use BotMan\Drivers\Facebook\Extensions\Adjustment;
+use BotMan\Drivers\Facebook\Extensions\AccountLink;
+use BotMan\Drivers\Facebook\Extensions\AccountUnlink;
+use BotMan\BotMan\Messages\Attachments\Image;
+use BotMan\BotMan\Messages\Outgoing\OutgoingMessage;
+use BotMan\BotMan\Messages\Outgoing\Actions\Button;
+use BotMan\BotMan\Messages\Outgoing\Question;
+
+// Configuration
+$config = [];
 if (file_exists(__DIR__ . '/config.php')) {
     $config = include __DIR__ . '/config.php';
-    $verify_token = $config['verify_token'];
-    $token = $config['token'];
 }
-require_once(dirname(__FILE__) . '/vendor/autoload.php');
-use pimax\FbBotApp;
-use pimax\Menu\MenuItem;
-use pimax\Menu\LocalizedMenu;
-use pimax\Messages\Message;
-use pimax\Messages\MessageButton;
-use pimax\Messages\StructuredMessage;
-use pimax\Messages\MessageElement;
-use pimax\Messages\MessageReceiptElement;
-use pimax\Messages\Address;
-use pimax\Messages\Summary;
-use pimax\Messages\Adjustment;
-use pimax\Messages\AccountLink;
-use pimax\Messages\ImageMessage;
-use pimax\Messages\QuickReply;
-use pimax\Messages\QuickReplyButton;
-use pimax\Messages\SenderAction;
 
-// my_log('1');
-// Make Bot Instance
-$bot = new FbBotApp($token);
-if (!empty($_REQUEST['local'])) {
-    $message = new ImageMessage(1585388421775947, dirname(__FILE__).'/fb4d_logo-2x.png');
-    $message_data = $message->getData();
-    $message_data['message']['attachment']['payload']['url'] = 'fb4d_logo-2x.png';
-    echo '<pre>', print_r($message->getData()), '</pre>';
-    $res = $bot->send($message);
-    echo '<pre>', print_r($res), '</pre>';
-}
-// Receive something
-if (!empty($_REQUEST['hub_mode']) && $_REQUEST['hub_mode'] == 'subscribe' && $_REQUEST['hub_verify_token'] == $verify_token) {
-    // Webhook setup request
-    echo $_REQUEST['hub_challenge'];
-} else {
-    // Other event
-    $data = json_decode(file_get_contents("php://input"), true, 512, JSON_BIGINT_AS_STRING);
-    if (!empty($data['entry'][0]['messaging'])) {
-        foreach ($data['entry'][0]['messaging'] as $message) {
-            // Skipping delivery messages
-            if (!empty($message['delivery'])) {
-                continue;
-            }
-            // skip the echo of my own messages
-            if (($message['message']['is_echo'] == "true")) {
-                continue;
-            }
-            $command = "";
-            // When bot receive message from user
-            if (!empty($message['message'])) {
-                $command = trim($message['message']['text']);
-            // When bot receive button click from user
-            } else if (!empty($message['postback'])) {
-                $text = "Postback received: ".trim($message['postback']['payload']);
-                $bot->send(new Message($message['sender']['id'], $text));
-                continue;
-            }
-            // Handle command
-            switch ($command) {
-                // When bot receive "text"
-                case 'text':
-                    $bot->send(new Message($message['sender']['id'], 'This is a simple text message.'));
-                    break;
-                // When bot receive "image"
-                case 'image':
-                    $bot->send(new ImageMessage($message['sender']['id'], 'http://bit.ly/2p9WZBi'));
-                    break;
-                // When bot receive "local image"
-                //case 'local image':
-                    //$bot->send(new ImageMessage($message['sender']['id'], dirname(__FILE__).'/fb_logo.png'));
-                    //break;
-                // When bot receive "profile"
-                case 'profile':
-                    $user = $bot->userProfile($message['sender']['id']);
-                    $bot->send(new StructuredMessage($message['sender']['id'],
-                        StructuredMessage::TYPE_GENERIC,
-                        [
-                            'elements' => [
-                                new MessageElement($user->getFirstName()." ".$user->getLastName(), " ", $user->getPicture())
-                            ]
-                        ],
-                        [ 
-                        	new QuickReplyButton(QuickReplyButton::TYPE_TEXT, 'QR button','PAYLOAD') 
-                        ]
-                    ));
-                    break;
-                // When bot receive "button"
-                case 'button':
-                    $bot->send(new StructuredMessage($message['sender']['id'],
-                        StructuredMessage::TYPE_BUTTON,
-                        [
-                            'text' => 'Choose category',
-                            'buttons' => [
-                                new MessageButton(MessageButton::TYPE_POSTBACK, 'First button', 'PAYLOAD 1'),
-                                new MessageButton(MessageButton::TYPE_POSTBACK, 'Second button', 'PAYLOAD 2'),
-                                new MessageButton(MessageButton::TYPE_POSTBACK, 'Third button', 'PAYLOAD 3')
-                            ]
-                        ],
-                        [ 
-                        	new QuickReplyButton(QuickReplyButton::TYPE_TEXT, 'QR button','PAYLOAD') 
-                        ]
-                    ));
-                    break;
-                
-                // When bot receive "quick reply"
-                case 'quick reply':
-                    $bot->send(new QuickReply($message['sender']['id'], 'Your ad here!', 
+$botmanConfig = [
+    'facebook' => [
+        'token' => isset($config['token']) ? $config['token'] : '',
+        'app_secret' => isset($config['app_secret']) ? $config['app_secret'] : '',
+        'verification' => isset($config['verify_token']) ? $config['verify_token'] : '',
+    ]
+];
+
+// Create a BotMan instance
+$botman = BotManFactory::create($botmanConfig);
+
+// When bot receive "text"
+$botman->hears('text', function (BotMan $bot) {
+    $bot->reply('This is a simple text message.');
+});
+
+// When bot receive "image"
+$botman->hears('image', function (BotMan $bot) {
+    $attachment = new Image('http://bit.ly/2p9WZBi');
+    $message = OutgoingMessage::create()->withAttachment($attachment);
+    $bot->reply($message);
+});
+
+// When bot receive "button"
+$botman->hears('button', function (BotMan $bot) {
+    $bot->reply(ButtonTemplate::create('Choose category')
+        ->addButton(ElementButton::create('First button')->type('postback')->payload('PAYLOAD 1'))
+        ->addButton(ElementButton::create('Second button')->type('postback')->payload('PAYLOAD 2'))
+        ->addButton(ElementButton::create('Third button')->type('postback')->payload('PAYLOAD 3'))
+    );
+});
+
+// When bot receive "generic"
+$botman->hears('generic', function (BotMan $bot) {
+    $bot->reply(GenericTemplate::create()
+        ->addElement(Element::create('First item')
+            ->subtitle('Item description')
+            ->addButton(ElementButton::create('First button')->type('postback')->payload('PAYLOAD 1'))
+            ->addButton(ElementButton::create('Web link')->url('http://facebook.com'))
+        )
+        ->addElement(Element::create('Second item')
+            ->subtitle('Item description')
+            ->addButton(ElementButton::create('First button')->type('postback')->payload('PAYLOAD 1'))
+            ->addButton(ElementButton::create('Second button')->type('postback')->payload('PAYLOAD 2'))
+        )
+        ->addElement(Element::create('Third item')
+            ->subtitle('Item description')
+            ->addButton(ElementButton::create('First button')->type('postback')->payload('PAYLOAD 1'))
+            ->addButton(ElementButton::create('Second button')->type('postback')->payload('PAYLOAD 2'))
+        )
+    );
+});
+
+// When bot receive "list"
+$botman->hears('list', function (BotMan $bot) {
+    $bot->reply(ListTemplate::create()
+        ->addElement(
+            Element::create('Classic T-Shirt Collection')
+                ->subtitle('See all our colors')
+                ->image('http://bit.ly/2pYCuIB')
+                ->addButton(ElementButton::create('View')->type('postback')->payload('POSTBACK'))
+        )
+        ->addElement(
+            Element::create('Classic White T-Shirt')
+                ->subtitle('100% Cotton, 200% Comfortable')
+                ->image('http://bit.ly/2pb1hqh')
+                ->addButton(ElementButton::create('View')->url('https://google.com'))
+        )
+        ->addButton(ElementButton::create('First button')->type('postback')->payload('PAYLOAD 1'))
+    );
+});
+
+// When bot receive "receipt"
+$botman->hears('receipt', function (BotMan $bot) {
+    $bot->reply(ReceiptTemplate::create()
+        ->recipientName('Fox Brown')
+        ->orderNumber(rand(10000, 99999))
+        ->currency('USD')
+        ->paymentMethod('VISA')
+        ->orderUrl('http://facebook.com')
+        ->timestamp(time())
+        ->addElement(ReceiptElement::create('First item')->price(300))
+        ->addElement(ReceiptElement::create('Second item')->price(200))
+        ->addElement(ReceiptElement::create('Third item')->price(1800))
+        ->address(Address::create()
+            ->street1('1 Hacker Way')
+            ->city('Menlo Park')
+            ->postalCode(94025)
+            ->state('CA')
+            ->country('US')
+        )
+        ->summary(Summary::create()
+            ->subtotal(2300)
+            ->shippingCost(150)
+            ->totalTax(50)
+            ->totalCost(2500)
+        )
+        ->addAdjustment(Adjustment::create('New Customer Discount')->amount(20))
+        ->addAdjustment(Adjustment::create('$10 Off Coupon')->amount(10))
+    );
+});
+
+// When bot receive "login"
+$botman->hears('login', function (BotMan $bot) {
+    $bot->reply(AccountLink::create()
+        ->text('Welcome to Bank')
+        ->url('https://www.example.com/oauth/authorize')
+    );
+});
+
+// When bot receive "quick reply"
+$botman->hears('quick reply', function (BotMan $bot) {
+    $bot->reply(Question::create('Your ad here!')
+        ->addButton(Button::create('QR button 1')->value('PAYLOAD 1'))
+        ->addButton(Button::create('QR button 2')->value('PAYLOAD 2'))
+        ->addButton(Button::create('QR button 3')->value('PAYLOAD 3'))
+    );
+});
+
+// When bot receive "location"
+$botman->hears('location', function (BotMan $bot) {
+    $bot->reply(Question::create('Please share your location')
+        ->addButton(Button::create('Share Location')->type('location'))
+    );
+});
+
+// When bot receive "profile"
+$botman->hears('profile', function (BotMan $bot) {
+    $user = $bot->getUser();
+    $bot->reply(GenericTemplate::create()
+        ->addElement(Element::create($user->getFirstName() . ' ' . $user->getLastName())
+            ->image($user->getPhoto())
+        )
+    );
+});
+
+// When bot receive "set menu"
+$botman->hears('set menu', function (BotMan $bot) {
+    $menu = [
+        'persistent_menu' => [
+            [
+                'locale' => 'default',
+                'composer_input_disabled' => false,
+                'call_to_actions' => [
+                    [
+                        'type' => 'nested',
+                        'title' => 'My Account',
+                        'call_to_actions' => [
                             [
-                                new QuickReplyButton(QuickReplyButton::TYPE_TEXT, 'QR button 1', 'PAYLOAD 1'),
-                                new QuickReplyButton(QuickReplyButton::TYPE_TEXT, 'QR button 2', 'PAYLOAD 2'),
-                                new QuickReplyButton(QuickReplyButton::TYPE_TEXT, 'QR button 3', 'PAYLOAD 3'),
-                            ]
-                    ));
-                    break;
-                    
-                // When bot receive "location"
-                case 'location':
-                    $bot->send(new QuickReply($message['sender']['id'], 'Please share your location', 
+                                'type' => 'nested',
+                                'title' => 'History',
+                                'call_to_actions' => [
+                                    [
+                                        'type' => 'postback',
+                                        'title' => 'History Old',
+                                        'payload' => 'HISTORY_OLD_PAYLOAD',
+                                    ],
+                                    [
+                                        'type' => 'postback',
+                                        'title' => 'History New',
+                                        'payload' => 'HISTORY_NEW_PAYLOAD',
+                                    ],
+                                ],
+                            ],
                             [
-                                new QuickReplyButton(QuickReplyButton::TYPE_LOCATION),
-                            ]
-                    ));
-                    break;
-                    
-                // When bot receive "generic"
-                case 'generic':
-                    $bot->send(new StructuredMessage($message['sender']['id'],
-                        StructuredMessage::TYPE_GENERIC,
-                        [
-                            'elements' => [
-                                new MessageElement("First item", "Item description", "", [
-                                    new MessageButton(MessageButton::TYPE_POSTBACK, 'First button'),
-                                    new MessageButton(MessageButton::TYPE_WEB, 'Web link', 'http://facebook.com')
-                                ]),
-                                new MessageElement("Second item", "Item description", "", [
-                                    new MessageButton(MessageButton::TYPE_POSTBACK, 'First button'),
-                                    new MessageButton(MessageButton::TYPE_POSTBACK, 'Second button')
-                                ]),
-                                new MessageElement("Third item", "Item description", "", [
-                                    new MessageButton(MessageButton::TYPE_POSTBACK, 'First button'),
-                                    new MessageButton(MessageButton::TYPE_POSTBACK, 'Second button')
-                                ])
-                            ]
-                        ],
-                        [ 
-                        	new QuickReplyButton(QuickReplyButton::TYPE_TEXT, 'QR button','PAYLOAD')
-                        ]
-                    ));
-                    break;
-                    
-                // When bot receive "list"
-                case 'list':
-                    $bot->send(new StructuredMessage($message['sender']['id'],
-                        StructuredMessage::TYPE_LIST,
-                        [
-                            'elements' => [
-                                new MessageElement(
-                                    'Classic T-Shirt Collection', // title
-                                    'See all our colors', // subtitle
-                                    'http://bit.ly/2pYCuIB', // image_url
-                                    [ // buttons
-                                        new MessageButton(MessageButton::TYPE_POSTBACK, // type
-                                            'View', // title
-                                            'POSTBACK' // postback value
-                                        )
-                                    ]
-                                ),
-                                new MessageElement(
-                                    'Classic White T-Shirt', // title
-                                    '100% Cotton, 200% Comfortable', // subtitle
-                                    'http://bit.ly/2pb1hqh', // image_url
-                                    [ // buttons
-                                        new MessageButton(MessageButton::TYPE_WEB, // type
-                                            'View', // title
-                                            'https://google.com' // url
-                                        )
-                                    ]
-                                )
+                                'type' => 'postback',
+                                'title' => 'Contact Info',
+                                'payload' => 'CONTACT_INFO_PAYLOAD',
                             ],
-                            'buttons' => [
-                                new MessageButton(MessageButton::TYPE_POSTBACK, 'First button', 'PAYLOAD 1')
-                            ]
                         ],
-                        [
-                            new QuickReplyButton(QuickReplyButton::TYPE_TEXT, 'QR button','PAYLOAD')
-                        ]
-                    ));
-                    break;
-                // When bot receive "receipt"
-                case 'receipt':
-                    $bot->send(new StructuredMessage($message['sender']['id'],
-                        StructuredMessage::TYPE_RECEIPT,
-                        [
-                            'recipient_name' => 'Fox Brown',
-                            'order_number' => rand(10000, 99999),
-                            'currency' => 'USD',
-                            'payment_method' => 'VISA',
-                            'order_url' => 'http://facebook.com',
-                            'timestamp' => time(),
-                            'elements' => [
-                                new MessageReceiptElement("First item", "Item description", "", 1, 300, "USD"),
-                                new MessageReceiptElement("Second item", "Item description", "", 2, 200, "USD"),
-                                new MessageReceiptElement("Third item", "Item description", "", 3, 1800, "USD"),
-                            ],
-                            'address' => new Address([
-                                'country' => 'US',
-                                'state' => 'CA',
-                                'postal_code' => 94025,
-                                'city' => 'Menlo Park',
-                                'street_1' => '1 Hacker Way',
-                                'street_2' => ''
-                            ]),
-                            'summary' => new Summary([
-                                'subtotal' => 2300,
-                                'shipping_cost' => 150,
-                                'total_tax' => 50,
-                                'total_cost' => 2500,
-                            ]),
-                            'adjustments' => [
-                                new Adjustment([
-                                    'name' => 'New Customer Discount',
-                                    'amount' => 20
-                                ]),
-                                new Adjustment([
-                                    'name' => '$10 Off Coupon',
-                                    'amount' => 10
-                                ])
-                            ]
-                        ]
-                    ));
-                    break;
-                // When bot receive "set menu"
-                case 'set menu':
-                    $bot->deletePersistentMenu();
-                    $bot->setPersistentMenu([
-                        new LocalizedMenu('default', false, [
-                            new MenuItem(MenuItem::TYPE_NESTED, 'My Account', [
-                                new MenuItem(MenuItem::TYPE_NESTED, 'History', [
-                                    new MenuItem(MenuItem::TYPE_POSTBACK, 'History Old', 'HISTORY_OLD_PAYLOAD'),
-                                    new MenuItem(MenuItem::TYPE_POSTBACK, 'History New', 'HISTORY_NEW_PAYLOAD')
-                                ]),
-                                new MenuItem(MenuItem::TYPE_POSTBACK, 'Contact Info', 'CONTACT_INFO_PAYLOAD')
-                            ])
-                        ])
-                    ]);
-                    break;
-                // When bot receive "delete menu"
-                case 'delete menu':
-                    $bot->deletePersistentMenu();
-                    break;
-                // When bot receive "login"
-                case 'login':
-                    $bot->send(new StructuredMessage($message['sender']['id'],
-                        StructuredMessage::TYPE_GENERIC,
-                        [
-                            'elements' => [
-                                new AccountLink(
-                                    'Welcome to Bank',
-                                    'To be sure, everything is safe, you have to login to your administration.',
-                                    'https://www.example.com/oauth/authorize',
-                                    'https://www.facebook.com/images/fb_icon_325x325.png')
-                            ]
-                        ]
-                    ));
-                    break;
-                // When bot receive "logout"
-                case 'logout':
-                    $bot->send(new StructuredMessage($message['sender']['id'],
-                        StructuredMessage::TYPE_GENERIC,
-                        [
-                            'elements' => [
-                                new AccountLink(
-                                    'Welcome to Bank',
-                                    'To be sure, everything is safe, you have to login to your administration.',
-                                    '',
-                                    'https://www.facebook.com/images/fb_icon_325x325.png',
-                                    TRUE)
-                            ]
-                        ]
-                    ));
-                    break;
-                // When bot receive "sender action on"
-                case 'sender action on':
-                    $bot->send(new SenderAction($message['sender']['id'], SenderAction::ACTION_TYPING_ON));
-                    break;
-                // When bot receive "sender action off"
-                case 'sender action off':
-                    $bot->send(new SenderAction($message['sender']['id'], SenderAction::ACTION_TYPING_OFF));
-                    break;
-                // When bot receive "set get started button"
-                case 'set get started button':
-                    $bot->setGetStartedButton('PAYLOAD - get started button');
-                    break;
-                // When bot receive "delete get started button"
-                case 'delete get started button':
-                    $bot->deleteGetStartedButton();
-                    break;
-                // When bot receive "show greeting text"
-                case 'show greeting text':
-                    $response = $bot->getGreetingText();
-                    $text = "";
-                    if(isset($response['data'][0]['greeting']) AND is_array($response['data'][0]['greeting'])){
-                        foreach ($response['data'][0]['greeting'] as $greeting)
-                        {
-                            $text .= $greeting['locale']. ": ".$greeting['text']."\n";
-                        }
-                    } else {
-                        $text = "Greeting text not set!";
-                    }
-                    $bot->send(new Message($message['sender']['id'], $text));
-                    break;
-                // When bot receive "delete greeting text"
-                case 'delete greeting text':
-                    $bot->deleteGreetingText();
-                    break;
-                // When bot receive "set greeting text"
-                case 'set greeting text':
-                    $bot->setGreetingText([
-                        [
-                            "locale" => "default",
-                            "text" => "Hello {{user_full_name}}"
-                        ],
-                        [
-                            "locale" => "en_US",
-                            "text" => "Hi {{user_first_name}}, welcome to this bot."
-                        ],
-                        [
-                            "locale" => "de_DE",
-                            "text" => "Hallo {{user_first_name}}, herzlich willkommen."
-                        ]
-                    ]);
-                    break;
-                case 'webview':
-                    $bot->setHomeUrl('https://codekit.co');
-                    break;
-                // Other message received
-                default:
-                    if (!empty($command)) // otherwise "empty message" wont be understood either
-                        $bot->send(new Message($message['sender']['id'], 'Sorry. I don’t understand you.'));
-            }
-        }
-    }
+                    ],
+                ],
+            ],
+        ],
+    ];
+    sendRequestToFacebookAPI($menu, $bot->getDriver()->getConfig()->get('token'));
+    $bot->reply('Persistent menu has been set.');
+});
+
+// When bot receive "delete menu"
+$botman->hears('delete menu', function (BotMan $bot) {
+    $menu = [
+        'fields' => [
+            'persistent_menu',
+        ],
+    ];
+    sendRequestToFacebookAPI($menu, $bot->getDriver()->getConfig()->get('token'), 'DELETE');
+    $bot->reply('Persistent menu has been deleted.');
+});
+
+// When bot receive "logout"
+$botman->hears('logout', function (BotMan $bot) {
+    $bot->reply(AccountUnlink::create());
+});
+
+/**
+ * @param array $data
+ * @param string $token
+ * @param string $method
+ */
+function sendRequestToFacebookAPI(array $data, string $token, string $method = 'POST')
+{
+    $ch = curl_init('https://graph.facebook.com/v2.6/me/messenger_profile?access_token=' . $token);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_HEADER, false);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+    curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+    curl_exec($ch);
+    curl_close($ch);
 }
+
+// Other message received
+$botman->fallback(function($bot) {
+    $bot->reply('Sorry. I don’t understand you.');
+});
+
+// Start listening
+$botman->listen();
